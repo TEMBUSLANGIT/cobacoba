@@ -17,37 +17,46 @@ jobs:
       - name: Force Push to Bots
         env:
           ALL_SECRETS: ${{ toJson(secrets) }}
-          REPO_NAME: ${{ github.event.repository.name }}
+          # Ambil nama repo tanpa spasi atau karakter aneh
+          RAW_REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          # 1. Konfigurasi Identitas Git (Wajib agar tidak error)
           git config --global user.email "bot@tembuslangit.com"
           git config --global user.name "Tembus Langit Admin"
+
+          # Bersihkan nama repo dari potensi karakter tersembunyi
+          REPO_NAME=$(echo "$RAW_REPO_NAME" | xargs)
 
           echo "$ALL_SECRETS" | jq -r 'to_entries[] | select(.key | startswith("TOKEN_BOT_")) | "\(.key) \(.value)"' | while read -r KEY VALUE; do
             INDEX=$(echo $KEY | grep -o '[0-9]\+')
             BOT_USER="bot${INDEX}"
             
-            echo "🚀 MEMPROSES $BOT_USER..."
+            echo "🚀 PROSES: $BOT_USER"
 
-            # 2. Buat Repo via API (Jika gagal karena sudah ada, abaikan)
+            # 1. Buat Repo (Public)
             curl -s -X POST -H "Authorization: token $VALUE" \
               -d "{\"name\":\"$REPO_NAME\", \"private\":false}" https://api.github.com/user/repos
+            
+            echo "Menunggu validasi server GitHub (20 detik)..."
+            sleep 20
 
-            # 3. Kirim Kode secara paksa
-            # Kita tambahkan token di dalam URL agar punya izin penuh
+            # 2. Push Kode (URL Tanpa Tanda Miring di Akhir)
+            # Menghapus "/" di akhir URL untuk mencegah error 128
             TARGET_URL="https://${VALUE}@github.com/${BOT_USER}/${REPO_NAME}.git"
             
-            echo "Mengirim kode ke $BOT_USER..."
+            echo "Pushing ke: https://github.com/${BOT_USER}/${REPO_NAME}.git"
             
-            # Perintah Sakti: Push paksa ke branch main
-            git push "$TARGET_URL" main:main --force
+            if git push "$TARGET_URL" main:main --force; then
+               echo "✅ Berhasil Push ke $BOT_USER"
+            else
+               echo "❌ Gagal Push ke $BOT_USER. Mencoba alternatif..."
+               # Alternatif jika branch lokal bukan main (misal master)
+               git push "$TARGET_URL" HEAD:main --force
+            fi
 
-            # 4. Picu Bot Runner
+            # 3. Trigger Action di Bot
             sleep 5
             curl -s -X POST -H "Authorization: token $VALUE" \
               -H "Accept: application/vnd.github.v3+json" \
-              https://api.github.com/repos/${BOT_USER}/${REPO_NAME}/actions/workflows/run-bot.yml/dispatches \
+              https://api.api.github.com/repos/${BOT_USER}/${REPO_NAME}/actions/workflows/run-bot.yml/dispatches \
               -d "{\"ref\":\"main\"}"
-
-            echo "✅ SELESAI UNTUK $BOT_USER"
           done
