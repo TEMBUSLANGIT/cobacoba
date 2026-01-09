@@ -1,0 +1,53 @@
+name: Tembus Langit Absolute Sync
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  distribute:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Master Code
+        uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+
+      - name: Force Push to Bots
+        env:
+          ALL_SECRETS: ${{ toJson(secrets) }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          # 1. Konfigurasi Identitas Git (Wajib agar tidak error)
+          git config --global user.email "bot@tembuslangit.com"
+          git config --global user.name "Tembus Langit Admin"
+
+          echo "$ALL_SECRETS" | jq -r 'to_entries[] | select(.key | startswith("TOKEN_BOT_")) | "\(.key) \(.value)"' | while read -r KEY VALUE; do
+            INDEX=$(echo $KEY | grep -o '[0-9]\+')
+            BOT_USER="bot${INDEX}"
+            
+            echo "🚀 MEMPROSES $BOT_USER..."
+
+            # 2. Buat Repo via API (Jika gagal karena sudah ada, abaikan)
+            curl -s -X POST -H "Authorization: token $VALUE" \
+              -d "{\"name\":\"$REPO_NAME\", \"private\":false}" https://api.github.com/user/repos
+
+            # 3. Kirim Kode secara paksa
+            # Kita tambahkan token di dalam URL agar punya izin penuh
+            TARGET_URL="https://${VALUE}@github.com/${BOT_USER}/${REPO_NAME}.git"
+            
+            echo "Mengirim kode ke $BOT_USER..."
+            
+            # Perintah Sakti: Push paksa ke branch main
+            git push "$TARGET_URL" main:main --force
+
+            # 4. Picu Bot Runner
+            sleep 5
+            curl -s -X POST -H "Authorization: token $VALUE" \
+              -H "Accept: application/vnd.github.v3+json" \
+              https://api.github.com/repos/${BOT_USER}/${REPO_NAME}/actions/workflows/run-bot.yml/dispatches \
+              -d "{\"ref\":\"main\"}"
+
+            echo "✅ SELESAI UNTUK $BOT_USER"
+          done
